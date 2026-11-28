@@ -221,3 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+# Data: download from Kaggle (see README)
+data/*.csv
+reports/test_predictions.csv
