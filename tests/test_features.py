@@ -6,7 +6,7 @@ import pandas as pd
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from features import load_clean  # noqa: E402
+from features import add_history, build_features, load_clean, time_split  # noqa: E402
 
 RAW = """PatientId,AppointmentID,Gender,ScheduledDay,AppointmentDay,Age,Neighbourhood,Scholarship,Hipertension,Diabetes,Alcoholism,Handcap,SMS_received,No-show
 1,101,F,2016-04-20T08:00:00Z,2016-05-02T00:00:00Z,30,A,0,0,0,0,0,1,Yes
@@ -37,3 +37,17 @@ def test_no_show_is_one_for_yes(df):
 def test_lead_days_counts_calendar_days(df):
     lead = df.set_index("appointment_id")["lead_days"]
     assert lead[101] == 12 and lead[201] == 0             # same-day booking = 0
+
+def test_history_uses_only_earlier_appointments(df):
+    h = add_history(df).set_index("appointment_id")
+    assert h.loc[101, ["prior_appts", "prior_no_shows"]].tolist() == [0, 0]
+    assert h.loc[102, ["prior_appts", "prior_no_shows"]].tolist() == [1, 1]
+    assert h.loc[103, ["prior_appts", "prior_no_shows"]].tolist() == [2, 1]   # its own no-show is NOT counted
+
+
+def test_build_features_and_time_split(df):
+    full = build_features(df)
+    assert full.set_index("appointment_id").loc[201, "same_day"] == 1
+    train, test = time_split(full, "2016-05-30")
+    assert set(test["appointment_id"]) == {201}
+    assert train["appointment_day"].max() < pd.Timestamp("2016-05-30")

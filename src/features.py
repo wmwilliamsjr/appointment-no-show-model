@@ -28,3 +28,33 @@ def load_clean(path) -> pd.DataFrame:
     # Drop impossible rows: 1 negative age, 5 booked "after" the appointment
     bad = (df["age"] < 0) | (df["lead_days"] < 0)
     return df.loc[~bad].reset_index(drop=True)
+
+def add_history(df: pd.DataFrame) -> pd.DataFrame:
+    """Count each patient's EARLIER appointments and no-shows.
+    Only days before the appointment count, so the model never sees today's answer (no leakage)."""
+    daily = (df.groupby(["patient_id", "appointment_day"])
+               .agg(n=("no_show", "size"), ns=("no_show", "sum"))
+               .reset_index()
+               .sort_values(["patient_id", "appointment_day"]))
+    grp = daily.groupby("patient_id")
+    daily["prior_appts"] = grp["n"].cumsum() - daily["n"]
+    daily["prior_no_shows"] = grp["ns"].cumsum() - daily["ns"]
+    return df.merge(daily[["patient_id", "appointment_day", "prior_appts", "prior_no_shows"]],
+                    on=["patient_id", "appointment_day"], how="left")
+
+
+def build_features(df: pd.DataFrame) -> pd.DataFrame:
+    """Add model-ready columns. Everything here is known when the appointment is booked."""
+    df = add_history(df)
+    df["same_day"] = (df["lead_days"] == 0).astype(int)
+    df["female"] = (df["gender"] == "F").astype(int)
+    df["weekday"] = df["appointment_day"].dt.day_name().str[:3]
+    for day in ["Tue", "Wed", "Thu", "Fri", "Sat"]:                 # Monday is the baseline
+        df[f"weekday_{day}"] = (df["weekday"] == day).astype(int)
+    return df
+
+
+def time_split(df: pd.DataFrame, cutoff: str = "2016-05-30"):
+    """Train on earlier appointments, test on later ones, like using the model on next month's schedule."""
+    cut = pd.Timestamp(cutoff)
+    return df[df["appointment_day"] < cut].copy(), df[df["appointment_day"] >= cut].copy()
